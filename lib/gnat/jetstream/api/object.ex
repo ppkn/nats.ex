@@ -58,11 +58,18 @@ defmodule Gnat.Jetstream.API.Object do
     end
   end
 
-  @spec get(Gnat.t(), String.t(), String.t(), (binary -> any())) :: :ok | {:error, any}
-  def get(conn, bucket_name, object_name, chunk_fun) do
+  @doc """
+  ## Options
+  * `:timeout` - receive timeout in milliseconds for each chunk (default: 10_000)
+  """
+  @spec get(Gnat.t(), String.t(), String.t(), (binary -> any()), keyword()) ::
+          :ok | {:error, any}
+  def get(conn, bucket_name, object_name, chunk_fun, opts \\ []) do
+    timeout = Keyword.get(opts, :timeout, 10_000)
+
     with {:ok, %{config: _stream}} <- Stream.info(conn, stream_name(bucket_name)),
          {:ok, meta} <- info(conn, bucket_name, object_name) do
-      receive_chunks(conn, meta, chunk_fun)
+      receive_chunks(conn, meta, chunk_fun, timeout: timeout)
     end
   end
 
@@ -269,7 +276,9 @@ defmodule Gnat.Jetstream.API.Object do
     end
   end
 
-  defp receive_chunks(conn, %Meta{} = meta, chunk_fun) do
+  defp receive_chunks(conn, %Meta{} = meta, chunk_fun, opts) do
+    timeout = Keyword.get(opts, :timeout, 10_000)
+
     topic = chunk_stream_topic(meta)
     stream = stream_name(meta.bucket)
     inbox = Util.reply_inbox()
@@ -287,23 +296,27 @@ defmodule Gnat.Jetstream.API.Object do
         max_deliver: 1
       })
 
-    :ok = receive_chunks(sub, meta.chunks, chunk_fun)
+    result = receive_chunks(sub, meta.chunks, chunk_fun, timeout: timeout)
 
     :ok = Gnat.unsub(conn, sub)
     :ok = Consumer.delete(conn, stream, consumer.name)
+
+    result
   end
 
-  defp receive_chunks(_sub, 0, _chunk_fun) do
+  defp receive_chunks(_sub, 0, _chunk_fun, _opts) do
     :ok
   end
 
-  defp receive_chunks(sub, remaining, chunk_fun) do
+  defp receive_chunks(sub, remaining, chunk_fun, opts) do
+    timeout = Keyword.get(opts, :timeout, 10_000)
+
     receive do
       {:msg, %{sid: ^sub, body: body}} ->
         chunk_fun.(body)
-        receive_chunks(sub, remaining - 1, chunk_fun)
+        receive_chunks(sub, remaining - 1, chunk_fun, opts)
     after
-      10_000 ->
+      timeout ->
         {:error, :timeout_waiting_for_messages}
     end
   end

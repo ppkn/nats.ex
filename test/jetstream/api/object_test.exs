@@ -84,6 +84,21 @@ defmodule Gnat.Jetstream.API.ObjectTest do
 
       :ok = Object.delete_bucket(:gnat, nuid)
     end
+
+    @tag :tmp_dir
+    test "returns error on timeout", %{tmp_dir: tmp_dir} do
+      # Use a large file with multiple chunks to ensure timeout will trigger
+      assert {:ok, path, _sha} = generate_big_file(tmp_dir)
+      bucket = nuid()
+      assert {:ok, _} = Object.create_bucket(:gnat, bucket)
+      assert {:ok, _meta} = put_filepath(path, bucket, "big")
+
+      # Use 0 timeout to immediately timeout on the receive
+      assert {:error, :timeout_waiting_for_messages} =
+               Object.get(:gnat, bucket, "big", fn _chunk -> :ok end, timeout: 0)
+
+      :ok = Object.delete_bucket(:gnat, bucket)
+    end
   end
 
   describe "info/3" do
